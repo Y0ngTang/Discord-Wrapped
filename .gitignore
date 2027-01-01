@@ -1,0 +1,31 @@
+# Raw Discord chat exports (NEVER commit)
+raw-data/
+raw_data/
+*.export.json
+
+# Local aggregator config (optional overrides)
+scripts/config.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node / Vite
+node_modules/
+dist/
+dist-ssr/
+*.local
+*.tsbuildinfo
+
+# Logs & OS
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/*
+!.vscode/extensions.json
+.idea/

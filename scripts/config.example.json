@@ -1,0 +1,18 @@
+{
+  "rawDataDir": "raw-data",
+  "outputFile": "src/data/stats.json",
+  "stopwordsFile": "scripts/stopwords.txt",
+  "excludeBots": true,
+  "excludedChannelIds": [],
+  "excludedMemberIds": [],
+  "includedMessageTypes": ["Default", "Reply"],
+  "useKiwi": true,
+  "topWordsLimit": 25,
+  "topEmojisLimit": 20,
+  "topMemberWordsLimit": 15,
+  "topMemberEmojisLimit": 10,
+  "topChannelsLimit": 10,
+  "topInteractionsLimit": 5,
+  "minWordLength": 2,
+  "serverName": ""
+}
