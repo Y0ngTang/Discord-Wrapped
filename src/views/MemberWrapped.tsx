@@ -331,6 +331,19 @@ export function MemberWrapped({
         </div>
       </div>
 
+      {(member.summary.relayEmojiCount ?? 0) > 0 && (
+        <div className="flex items-center justify-between rounded-2xl border border-amber-400/20 bg-amber-500/10 px-4 py-3 text-xs text-amber-100 tabular-nums">
+          <span className="inline-flex items-center gap-2 font-medium">
+            <Smile className="h-4 w-4 text-amber-300" />
+            미니쿠다 이모지 확대 사용
+          </span>
+          <span className="font-bold text-white">
+            {formatNumber(member.summary.relayEmojiCount ?? 0)}회{' '}
+            <span className="font-normal text-amber-200/80">(메시지 수 미포함)</span>
+          </span>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
         <div className="space-y-2.5">
           <h4 className="text-xs font-semibold text-zinc-300">내가 가장 많이 답장한 멤버</h4>
@@ -424,7 +437,12 @@ export function MemberWrapped({
             ? `${formatDateKorean(member.summary.mostActiveDate.date)} (${formatNumber(member.summary.mostActiveDate.count)}건)`
             : '-'}
         </span>
-        <span>총 {formatNumber(member.summary.totalChars)}자 작성</span>
+        <span>
+          총 {formatNumber(member.summary.totalChars)}자 작성
+          {(member.summary.relayEmojiCount ?? 0) > 0
+            ? ` · 이모지 확대 ${formatNumber(member.summary.relayEmojiCount ?? 0)}회`
+            : ''}
+        </span>
       </div>
     </div>,
   ];

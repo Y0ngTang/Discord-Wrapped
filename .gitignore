@@ -6,6 +6,9 @@ raw_data/
 # Local aggregator config (optional overrides)
 scripts/config.json
 
+# Pre-aggregated stats JSON (keep out of Git; upload dist/ directly for Cloudflare Pages)
+src/data/stats.json
+
 # Python
 __pycache__/
 *.py[cod]

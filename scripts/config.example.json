@@ -3,6 +3,8 @@
   "outputFile": "src/data/stats.json",
   "stopwordsFile": "scripts/stopwords.txt",
   "excludeBots": true,
+  "emojiRelayBotIds": ["595258464729825290"],
+  "emojiRelayBotNames": ["미니쿠다"],
   "excludedChannelIds": [],
   "excludedMemberIds": [],
   "includedMessageTypes": ["Default", "Reply"],

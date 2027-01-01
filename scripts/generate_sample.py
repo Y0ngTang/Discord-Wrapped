@@ -37,6 +37,15 @@ MEMBERS = [
 ]
 
 BOT_USER = {"id": "9999", "name": "NoticeBot", "nickname": "알림봇", "isBot": True, "color": None}
+MINIKUDA_BOT = {
+    "id": "595258464729825290",
+    "name": "미니쿠다",
+    "discriminator": "1393",
+    "nickname": "미니쿠다",
+    "color": "#FFFFFF",
+    "isBot": True,
+    "avatarUrl": "",
+}
 
 CHANNEL_SENTENCES = {
     "잡담": [
@@ -230,6 +239,68 @@ def generate_year_channel_messages(
                     "content": "자동 공지 메시지입니다.",
                     "author": BOT_USER,
                     "attachments": [],
+                    "inlineEmojis": [],
+                    "reactions": [],
+                }
+            )
+
+        # 가끔 미니쿠다(이모지 확대 봇) embed 메시지 섞기 (예외 처리 검증용)
+        if i % 120 == 15:
+            mk_id = str(id_counter[0])
+            id_counter[0] += 1
+            emoji_id = rng.choice(["88001", "88002", "1503442162375856372"])
+            # 10번 중 1번은 미매칭 유저(서버 합계만 반영되는 케이스 검증)
+            is_unmatched = (i % 1200 == 15)
+            embed_author = (
+                {
+                    "name": "떠나간멤버",
+                    "url": None,
+                    "iconUrl": "https://cdn.discordapp.com/embed/avatars/1.png",
+                    "iconCanonicalUrl": "https://cdn.discordapp.com/embed/avatars/1.png",
+                }
+                if is_unmatched
+                else {
+                    "name": member["nickname"],
+                    "url": None,
+                    "iconUrl": f"https://images-ext-1.discordapp.net/external/sample/https/cdn.discordapp.com/avatars/{member['id']}/sample.webp",
+                    "iconCanonicalUrl": f"https://cdn.discordapp.com/avatars/{member['id']}/sample.webp",
+                }
+            )
+            emoji_url = f"https://cdn.discordapp.com/emojis/{emoji_id}.png"
+            msgs.append(
+                {
+                    "id": mk_id,
+                    "type": "Default",
+                    "timestamp": dt_utc.isoformat().replace("+00:00", "Z"),
+                    "content": "",
+                    "author": MINIKUDA_BOT,
+                    "attachments": [],
+                    "embeds": [
+                        {
+                            "title": "",
+                            "url": None,
+                            "timestamp": None,
+                            "description": "",
+                            "color": member["color"],
+                            "author": embed_author,
+                            "image": {
+                                "url": f"https://images-ext-1.discordapp.net/external/sample/https/cdn.discordapp.com/emojis/{emoji_id}.png",
+                                "canonicalUrl": emoji_url,
+                                "width": 128,
+                                "height": 128,
+                            },
+                            "images": [
+                                {
+                                    "url": f"https://images-ext-1.discordapp.net/external/sample/https/cdn.discordapp.com/emojis/{emoji_id}.png",
+                                    "canonicalUrl": emoji_url,
+                                    "width": 128,
+                                    "height": 128,
+                                }
+                            ],
+                            "fields": [],
+                            "inlineEmojis": [],
+                        }
+                    ],
                     "inlineEmojis": [],
                     "reactions": [],
                 }

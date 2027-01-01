@@ -30,6 +30,7 @@ export interface YearStats {
     totalReplies: number;
     totalAttachments: number;
     totalReactions: number;
+    relayEmojiCount?: number;
   };
   monthly: Array<{
     month: number;
@@ -59,6 +60,7 @@ export interface YearStats {
     count: number;
     inTextCount: number;
     reactionCount: number;
+    relayCount?: number;
   }>;
   members: MemberYearStats[];
 }
@@ -80,6 +82,7 @@ export interface MemberYearStats {
     attachments: number;
     reactionsGiven: number;
     reactionsReceived: number;
+    relayEmojiCount?: number;
     mostActiveDate: DateCount | null;
     peakHour: number;
     peakWeekday: number;

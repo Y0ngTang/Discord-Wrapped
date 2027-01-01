@@ -390,6 +390,11 @@ export function ServerWrapped({
               <span className="inline-flex items-center gap-1">
                 <span className="h-2 w-2 rounded-full bg-pink-400" /> 리액션
               </span>
+              {(summary.relayEmojiCount ?? 0) > 0 && (
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-amber-400" /> 봇 확대
+                </span>
+              )}
             </div>
           </div>
 
@@ -398,8 +403,10 @@ export function ServerWrapped({
           ) : (
             <div className="space-y-3">
               {topEmojis.slice(0, 10).map((em) => {
+                const relayCount = em.relayCount ?? 0;
                 const textPct = em.count > 0 ? (em.inTextCount / em.count) * 100 : 0;
                 const reactPct = em.count > 0 ? (em.reactionCount / em.count) * 100 : 0;
+                const relayPct = em.count > 0 ? (relayCount / em.count) * 100 : 0;
                 return (
                   <div key={em.key} className="space-y-1">
                     <div className="flex items-center justify-between gap-2 text-xs">
@@ -407,6 +414,7 @@ export function ServerWrapped({
                         <EmojiBadge name={em.name} isCustom={em.isCustom} size="sm" />
                         <span className="truncate text-zinc-400 tabular-nums">
                           본문 {formatNumber(em.inTextCount)} · 리액션 {formatNumber(em.reactionCount)}
+                          {relayCount > 0 ? ` · 봇 확대 ${formatNumber(relayCount)}` : ''}
                         </span>
                       </div>
                       <span className="shrink-0 font-semibold text-white tabular-nums">
@@ -416,6 +424,9 @@ export function ServerWrapped({
                     <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
                       <div className="h-full bg-indigo-400" style={{ width: `${textPct}%` }} />
                       <div className="h-full bg-pink-400" style={{ width: `${reactPct}%` }} />
+                      {relayCount > 0 && (
+                        <div className="h-full bg-amber-400" style={{ width: `${relayPct}%` }} />
+                      )}
                     </div>
                   </div>
                 );
@@ -440,6 +451,12 @@ export function ServerWrapped({
             <Heart className="h-3.5 w-3.5 text-pink-300" />
             총 리액션 {formatNumber(summary.totalReactions)}개
           </span>
+          {(summary.relayEmojiCount ?? 0) > 0 && (
+            <span className="inline-flex items-center gap-1.5">
+              <Smile className="h-3.5 w-3.5 text-amber-300" />
+              봇 이모지 확대 {formatNumber(summary.relayEmojiCount ?? 0)}회 (메시지 수 별도)
+            </span>
+          )}
         </div>
         <span>총 {formatNumber(summary.totalChars)}자 작성</span>
       </section>

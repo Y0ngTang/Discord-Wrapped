@@ -29,6 +29,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "outputFile": "src/data/stats.json",
     "stopwordsFile": "scripts/stopwords.txt",
     "excludeBots": True,
+    "emojiRelayBotIds": ["595258464729825290"],
+    "emojiRelayBotNames": ["미니쿠다"],
     "excludedChannelIds": [],
     "excludedMemberIds": [],
     "includedMessageTypes": ["Default", "Reply"],
@@ -61,13 +63,18 @@ FALLBACK_PALETTE = [
 URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
 INLINE_CODE_RE = re.compile(r"`[^`]+`")
-MENTION_RE = re.compile(r"<(?:@!?|#|&)\d+>")
+MENTION_RE = re.compile(r"<(?:@!?|#|&)\d+>|@(?:everyone|here)\b", re.IGNORECASE)
 CUSTOM_EMOJI_RE = re.compile(r"<(a?):([A-Za-z0-9_~]+):(\d+)>")
+SHORTCODE_RE = re.compile(r":(?=[A-Za-z0-9_~]*[A-Za-z])[A-Za-z0-9_~]{2,32}:")
 JAMO_ONLY_RE = re.compile(r"^[ㄱ-ㅎㅏ-ㅣ]+$")
 DIGITS_ONLY_RE = re.compile(r"^\d+$")
 WORD_TOKEN_RE = re.compile(r"[가-힣A-Za-z0-9_]+")
 ISO_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})?$"
+)
+EMBED_EMOJI_URL_RE = re.compile(r"/emojis/(\d+)\.([A-Za-z0-9]+)", re.IGNORECASE)
+EMBED_AVATAR_USER_ID_RE = re.compile(
+    r"/(?:guilds/\d+/users|avatars)/(\d+)/", re.IGNORECASE
 )
 
 
@@ -156,7 +163,7 @@ def compute_longest_streak(sorted_dates: list[str]) -> int:
     return best
 
 
-def clean_text_for_words(content: str) -> str:
+def clean_text_for_words(content: str, inline_emojis: list[dict[str, Any]] | None = None) -> str:
     if not content:
         return ""
     text = CODE_BLOCK_RE.sub(" ", content)
@@ -164,6 +171,16 @@ def clean_text_for_words(content: str) -> str:
     text = URL_RE.sub(" ", text)
     text = MENTION_RE.sub(" ", text)
     text = CUSTOM_EMOJI_RE.sub(" ", text)
+    # DiscordChatExporter가 내보내는 :emoji_63:, :etc4: 형태의 이모지 쇼트코드 제거
+    if inline_emojis:
+        for emoji in inline_emojis:
+            code = str(emoji.get("code") or "").strip()
+            name = str(emoji.get("name") or "").strip()
+            if code:
+                text = text.replace(f":{code}:", " ")
+            if name and name != code:
+                text = text.replace(f":{name}:", " ")
+    text = SHORTCODE_RE.sub(" ", text)
     return text.strip()
 
 
@@ -183,7 +200,7 @@ def extract_text_emojis(content: str, inline_emojis: list[dict[str, Any]]) -> li
 
     for emoji in inline_emojis or []:
         eid = str(emoji.get("id") or "").strip()
-        name = str(emoji.get("name") or emoji.get("code") or "").strip()
+        name = str(emoji.get("name") or "").strip()
         code = str(emoji.get("code") or "").strip()
         is_custom = bool(eid)
         if is_custom:
@@ -191,12 +208,25 @@ def extract_text_emojis(content: str, inline_emojis: list[dict[str, Any]]) -> li
                 continue
             key = f"custom:{eid}"
             label = name or code or eid
-            results.append((key, label, True, 1))
+            # DiscordChatExporter는 본문에 <:name:id> 대신 :name: 쇼트코드로 저장함
+            cnt = 0
+            if content:
+                if code:
+                    cnt = content.count(f":{code}:")
+                if cnt == 0 and name and name != code:
+                    cnt = content.count(f":{name}:")
+            results.append((key, label, True, max(cnt, 1)))
         else:
-            symbol = code or name
+            # 유니코드 이모지는 DiscordChatExporter에서 name="👍", code="thumbsup" 형태
+            symbol = name or code
             if not symbol:
                 continue
-            cnt = content.count(symbol) if content else 1
+            cnt = 0
+            if content:
+                if name:
+                    cnt = content.count(name)
+                if cnt == 0 and code:
+                    cnt = content.count(f":{code}:")
             results.append((symbol, symbol, False, max(cnt, 1)))
     return results
 
@@ -273,6 +303,7 @@ def make_year_bucket() -> dict[str, Any]:
         "total_replies": 0,
         "total_attachments": 0,
         "total_reactions": 0,
+        "relay_emoji_count": 0,
         "daily": Counter(),
         "monthly_messages": [0] * 12,
         "monthly_members": [set() for _ in range(12)],
@@ -282,6 +313,55 @@ def make_year_bucket() -> dict[str, Any]:
         "emojis": {},
         "members": {},
     }
+
+
+def is_emoji_relay_bot(
+    author: dict[str, Any], relay_bot_ids: set[str], relay_bot_names: set[str]
+) -> bool:
+    aid = str(author.get("id") or "").strip()
+    if aid and aid in relay_bot_ids:
+        return True
+    if bool(author.get("isBot")):
+        name = str(author.get("name") or "").strip().lower()
+        nickname = str(author.get("nickname") or "").strip().lower()
+        if name in relay_bot_names or nickname in relay_bot_names:
+            return True
+    return False
+
+
+def extract_relay_emojis(embeds: list[dict[str, Any]]) -> list[tuple[str, str, str | None, str | None]]:
+    """
+    미니쿠다 등 이모지 확대 봇 embed에서 커스텀 이모지 정보 추출.
+    반환: [(emoji_id, ext, matched_author_id, author_name), ...]
+    """
+    results: list[tuple[str, str, str | None, str | None]] = []
+    for embed in embeds or []:
+        image_obj = embed.get("image") or None
+        if not image_obj:
+            images = embed.get("images") or []
+            if images and isinstance(images, list):
+                image_obj = images[0]
+        if not isinstance(image_obj, dict):
+            continue
+
+        candidate_url = str(image_obj.get("canonicalUrl") or image_obj.get("url") or "")
+        match = EMBED_EMOJI_URL_RE.search(candidate_url)
+        if not match:
+            fallback_url = str(image_obj.get("url") or "")
+            match = EMBED_EMOJI_URL_RE.search(fallback_url)
+        if not match:
+            continue
+
+        emoji_id, ext = match.group(1), match.group(2).lower()
+        embed_author = embed.get("author") or {}
+        author_name = str(embed_author.get("name") or "").strip() or None
+        icon_url = str(
+            embed_author.get("iconCanonicalUrl") or embed_author.get("iconUrl") or ""
+        )
+        uid_match = EMBED_AVATAR_USER_ID_RE.search(icon_url)
+        matched_uid = uid_match.group(1) if uid_match else None
+        results.append((emoji_id, ext, matched_uid, author_name))
+    return results
 
 
 def ensure_member_bucket(
@@ -303,6 +383,7 @@ def ensure_member_bucket(
             "attachments": 0,
             "reactions_given": 0,
             "reactions_received": 0,
+            "relay_emoji_count": 0,
             "channels": Counter(),
             "channel_names": {},
             "words": Counter(),
@@ -316,6 +397,7 @@ def ensure_member_bucket(
 def finalize_year(
     bucket: dict[str, Any],
     member_names_global: dict[str, str],
+    custom_emoji_names: dict[str, str],
     config: dict[str, Any],
 ) -> dict[str, Any]:
     total_messages = bucket["total_messages"]
@@ -372,11 +454,16 @@ def finalize_year(
     top_emojis = [
         {
             "key": e["key"],
-            "name": e["name"],
+            "name": (
+                custom_emoji_names.get(e["key"][7:], e["name"])
+                if e["isCustom"] and e["key"].startswith("custom:")
+                else e["name"]
+            ),
             "isCustom": e["isCustom"],
             "count": e["count"],
             "inTextCount": e["inTextCount"],
             "reactionCount": e["reactionCount"],
+            "relayCount": e["relayCount"],
         }
         for e in emoji_items
     ]
@@ -419,7 +506,11 @@ def finalize_year(
         m_top_emojis = [
             {
                 "key": e["key"],
-                "name": e["name"],
+                "name": (
+                    custom_emoji_names.get(e["key"][7:], e["name"])
+                    if e["isCustom"] and e["key"].startswith("custom:")
+                    else e["name"]
+                ),
                 "isCustom": e["isCustom"],
                 "count": e["count"],
             }
@@ -466,6 +557,7 @@ def finalize_year(
                     "attachments": m["attachments"],
                     "reactionsGiven": m["reactions_given"],
                     "reactionsReceived": m["reactions_received"],
+                    "relayEmojiCount": m["relay_emoji_count"],
                     "mostActiveDate": m_most_active,
                     "peakHour": peak_hour,
                     "peakWeekday": peak_weekday,
@@ -495,6 +587,7 @@ def finalize_year(
             "totalReplies": bucket["total_replies"],
             "totalAttachments": bucket["total_attachments"],
             "totalReactions": bucket["total_reactions"],
+            "relayEmojiCount": bucket["relay_emoji_count"],
         },
         "monthly": monthly,
         "daily": daily,
@@ -522,12 +615,15 @@ def record_emoji(
             "count": 0,
             "inTextCount": 0,
             "reactionCount": 0,
+            "relayCount": 0,
         }
     store[key]["count"] += count
     if kind == "text":
         store[key]["inTextCount"] += count
-    else:
+    elif kind == "reaction":
         store[key]["reactionCount"] += count
+    elif kind == "relay":
+        store[key]["relayCount"] += count
 
 
 def main() -> None:
@@ -559,6 +655,8 @@ def main() -> None:
 
     stopwords = load_stopwords(stopwords_file)
     exclude_bots = bool(config["excludeBots"])
+    relay_bot_ids = set(str(x).strip() for x in config.get("emojiRelayBotIds", []))
+    relay_bot_names = set(str(x).strip().lower() for x in config.get("emojiRelayBotNames", []))
     excluded_channels = set(str(x) for x in config["excludedChannelIds"])
     excluded_members = set(str(x) for x in config["excludedMemberIds"])
     included_types = set(config["includedMessageTypes"])
@@ -567,9 +665,12 @@ def main() -> None:
     print(f"[1/4] JSON 파일 {len(json_files)}개 스캔 및 중복 메시지 제거 중...")
 
     dedup_messages: dict[str, dict[str, Any]] = {}
+    dedup_relay_records: dict[str, dict[str, Any]] = {}
     msg_author_lookup: dict[str, str] = {}
     member_meta: dict[str, dict[str, str]] = {}
     member_latest_ts: dict[str, datetime] = {}
+    member_name_aliases: dict[str, set[str]] = defaultdict(set)
+    custom_emoji_names: dict[str, str] = {}
     server_name = str(config.get("serverName") or "").strip()
     channel_ids_seen: set[str] = set()
     skipped_duplicates = 0
@@ -599,7 +700,7 @@ def main() -> None:
             msg_id = str(msg.get("id") or "")
             if not msg_id:
                 continue
-            if msg_id in dedup_messages:
+            if msg_id in dedup_messages or msg_id in dedup_relay_records:
                 skipped_duplicates += 1
                 continue
 
@@ -607,6 +708,24 @@ def main() -> None:
             author_id = str(author.get("id") or "")
             if not author_id:
                 continue
+
+            # 미니쿠다(이모지 확대 봇) 예외 처리:
+            # 일반 메시지·단어 집계에서 제외하고 embed 내 커스텀 이모지만 별도 수집
+            if is_emoji_relay_bot(author, relay_bot_ids, relay_bot_names):
+                dt_kst = parse_kst_datetime(str(msg.get("timestamp") or ""))
+                if dt_kst is None:
+                    skipped_invalid_ts += 1
+                    continue
+                relay_items = extract_relay_emojis(msg.get("embeds") or [])
+                if relay_items:
+                    channel_ids_seen.add(channel_id)
+                    dedup_relay_records[msg_id] = {
+                        "dt": dt_kst,
+                        "channel_id": channel_id,
+                        "items": relay_items,
+                    }
+                continue
+
             if exclude_bots and bool(author.get("isBot")):
                 continue
             if author_id in excluded_members:
@@ -621,8 +740,15 @@ def main() -> None:
                 skipped_invalid_ts += 1
                 continue
 
-            display_name = str(author.get("nickname") or author.get("name") or author_id).strip()
+            raw_name = str(author.get("name") or "").strip()
+            raw_nick = str(author.get("nickname") or "").strip()
+            display_name = raw_nick or raw_name or author_id
             color = color_for_member(author_id, author.get("color"))
+
+            if raw_name:
+                member_name_aliases[raw_name.lower()].add(author_id)
+            if raw_nick:
+                member_name_aliases[raw_nick.lower()].add(author_id)
 
             if author_id not in member_latest_ts or dt_kst >= member_latest_ts[author_id]:
                 member_latest_ts[author_id] = dt_kst
@@ -646,8 +772,10 @@ def main() -> None:
             }
 
     records = sorted(dedup_messages.values(), key=lambda r: r["dt"])
+    relay_records = sorted(dedup_relay_records.values(), key=lambda r: r["dt"])
+    total_relay_items = sum(len(r["items"]) for r in relay_records)
     print(
-        f"      유효 메시지 {len(records):,}건 "
+        f"      유효 메시지 {len(records):,}건 / 이모지 확대 봇 치환 {total_relay_items:,}건 "
         f"(중복 제거 {skipped_duplicates:,}건, 타임스탬프 오류 {skipped_invalid_ts:,}건)"
     )
 
@@ -657,7 +785,7 @@ def main() -> None:
 
     print(f"[2/4] 단어 추출 실행 중... (불용어 {len(stopwords)}개)")
     kiwi = build_tokenizer(use_kiwi=(bool(config["useKiwi"]) and not args.no_kiwi))
-    cleaned_texts = [clean_text_for_words(r["content"]) for r in records]
+    cleaned_texts = [clean_text_for_words(r["content"], r["inlineEmojis"]) for r in records]
     tokenized_records = tokenize_batch(cleaned_texts, kiwi, stopwords, min_word_len)
 
     print("[3/4] KST 연도별 / 전체 누적 통계 집계 중...")
@@ -743,17 +871,22 @@ def main() -> None:
                 m["words"][w] += 1
 
             for e_key, e_name, e_custom, e_cnt in text_emojis:
+                if e_custom and e_key.startswith("custom:") and e_name:
+                    custom_emoji_names[e_key[7:]] = e_name
                 record_emoji(b["emojis"], e_key, e_name, e_custom, e_cnt, "text")
                 record_emoji(m["emojis"], e_key, e_name, e_custom, e_cnt, "text")
 
             for rx in reactions:
                 rx_emoji = rx.get("emoji") or {}
                 rx_id = str(rx_emoji.get("id") or "").strip()
-                rx_name = str(rx_emoji.get("name") or rx_emoji.get("code") or "").strip()
+                rx_name = str(rx_emoji.get("name") or "").strip()
                 rx_code = str(rx_emoji.get("code") or "").strip()
                 is_custom = bool(rx_id)
-                key = f"custom:{rx_id}" if is_custom else (rx_code or rx_name)
-                label = (rx_name or rx_code or rx_id) if is_custom else (rx_code or rx_name)
+                if is_custom and (rx_name or rx_code):
+                    custom_emoji_names[rx_id] = rx_name or rx_code
+                # 유니코드 이모지 리액션도 name="👍", code="thumbsup" 형태이므로 name 우선
+                key = f"custom:{rx_id}" if is_custom else (rx_name or rx_code)
+                label = (rx_name or rx_code or rx_id) if is_custom else (rx_name or rx_code)
                 if not key:
                     continue
                 rx_count = int(rx.get("count") or 0)
@@ -784,15 +917,61 @@ def main() -> None:
                     um["reactions_given"] += 1
                     record_emoji(um["emojis"], key, label, is_custom, 1, "reaction")
 
+    # 미니쿠다 등 이모지 확대 봇 별도 집계 (일반 메시지 수 / 단어 빈도에 합산하지 않음)
+    relay_matched_member = 0
+    relay_unmatched = 0
+    for rrec in relay_records:
+        dt = rrec["dt"]
+        year_key = str(dt.year)
+        target_buckets = [year_buckets[year_key], all_bucket]
+
+        for emoji_id, _ext, avatar_uid, embed_author_name in rrec["items"]:
+            e_key = f"custom:{emoji_id}"
+            e_label = custom_emoji_names.get(emoji_id, f"emoji_{emoji_id}")
+
+            matched_member_id: str | None = None
+            if avatar_uid and avatar_uid in member_meta and avatar_uid not in excluded_members:
+                matched_member_id = avatar_uid
+            elif embed_author_name:
+                candidates = member_name_aliases.get(embed_author_name.lower(), set())
+                # 동명이인 충돌 방지: 정확히 1명일 때만 보조 매칭
+                if len(candidates) == 1:
+                    only_id = next(iter(candidates))
+                    if only_id in member_meta and only_id not in excluded_members:
+                        matched_member_id = only_id
+
+            if matched_member_id:
+                relay_matched_member += 1
+            else:
+                relay_unmatched += 1
+
+            for b in target_buckets:
+                b["relay_emoji_count"] += 1
+                record_emoji(b["emojis"], e_key, e_label, True, 1, "relay")
+                if matched_member_id and matched_member_id in b["members"]:
+                    mb = b["members"][matched_member_id]
+                    mb["relay_emoji_count"] += 1
+                    record_emoji(mb["emojis"], e_key, e_label, True, 1, "relay")
+
+    if relay_records:
+        print(
+            f"      이모지 확대 봇 매칭: 멤버 연결 {relay_matched_member:,}건 / "
+            f"미매칭(서버 합계만 반영) {relay_unmatched:,}건"
+        )
+
     sorted_years = sorted(year_buckets.keys(), reverse=True)
     years_output: dict[str, Any] = {}
     available_years = list(sorted_years)
     for yk in sorted_years:
-        years_output[yk] = finalize_year(year_buckets[yk], member_names_global, config)
+        years_output[yk] = finalize_year(
+            year_buckets[yk], member_names_global, custom_emoji_names, config
+        )
 
     if len(sorted_years) > 1:
         available_years.append("all")
-        years_output["all"] = finalize_year(all_bucket, member_names_global, config)
+        years_output["all"] = finalize_year(
+            all_bucket, member_names_global, custom_emoji_names, config
+        )
 
     payload = {
         "meta": {
